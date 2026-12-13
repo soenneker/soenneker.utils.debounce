@@ -13,7 +13,7 @@ public sealed class Debouncer : IDebouncer
     private readonly Timer _timer;
     private readonly object _sync = new();
 
-    private Func<CancellationToken, Task>? _pendingAction;
+    private Delegate? _pendingAction;
     private CancellationToken _pendingToken;
     private int _runningCount;
     private TaskCompletionSource? _idleCompletion;
@@ -27,6 +27,15 @@ public sealed class Debouncer : IDebouncer
     }
 
     public void Debounce(int delayMs, Func<CancellationToken, Task> action, bool runLeading = false, CancellationToken cancellationToken = default)
+        => Schedule(delayMs, action, runLeading, cancellationToken);
+
+    public void Debounce(int delayMs, Action<CancellationToken> action, bool runLeading = false, CancellationToken cancellationToken = default)
+        => Schedule(delayMs, action, runLeading, cancellationToken);
+
+    public void Debounce(int delayMs, Action action, bool runLeading = false, CancellationToken cancellationToken = default)
+        => Schedule(delayMs, action, runLeading, cancellationToken);
+
+    private void Schedule(int delayMs, Delegate action, bool runLeading, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(action);
 
@@ -53,27 +62,9 @@ public sealed class Debouncer : IDebouncer
             _ = Execute(action, cancellationToken).Preserve();
     }
 
-    public void Debounce(int delayMs, Action<CancellationToken> action, bool runLeading = false, CancellationToken cancellationToken = default)
-    {
-        Debounce(delayMs, ct =>
-        {
-            action(ct); // run synchronously
-            return Task.CompletedTask;
-        }, runLeading, cancellationToken);
-    }
-
-    public void Debounce(int delayMs, Action action, bool runLeading = false, CancellationToken cancellationToken = default)
-    {
-        Debounce(delayMs, _ =>
-        {
-            action(); // run synchronously
-            return Task.CompletedTask;
-        }, runLeading, cancellationToken);
-    }
-
     private async ValueTask Tick()
     {
-        Func<CancellationToken, Task>? action;
+        Delegate? action;
         CancellationToken token;
         bool run;
 
@@ -93,11 +84,17 @@ public sealed class Debouncer : IDebouncer
             await Execute(action!, token).NoSync();
     }
 
-    private async ValueTask Execute(Func<CancellationToken, Task> action, CancellationToken outerCt)
+    private async ValueTask Execute(Delegate action, CancellationToken outerCt)
     {
         try
         {
-            await action(outerCt).NoSync();
+            // Dispatch only the winning callback, without wrapping every scheduled action.
+            if (action is Action sync)
+                sync();
+            else if (action is Action<CancellationToken> cancellable)
+                cancellable(outerCt);
+            else
+                await ((Func<CancellationToken, Task>)action)(outerCt).NoSync();
         }
         catch (OperationCanceledException) when (outerCt.IsCancellationRequested)
         {
