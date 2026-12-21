@@ -16,9 +16,21 @@ public sealed class DebouncerTests : HostedUnitTest
     }
 
     [Test]
-    public void Default()
+    public async ValueTask Infinite_delays_disable_the_timer_until_rescheduled(CancellationToken cancellationToken)
     {
+        using var debouncer = new Debouncer();
+        int count = 0;
+        Action action = () => Interlocked.Increment(ref count);
+        debouncer.Debounce(100, action);
+        debouncer.Debounce(Timeout.Infinite, action);
+        debouncer.Debounce(Timeout.Infinite, action);
+        await Pause(150, cancellationToken);
+        Volatile.Read(ref count).Should().Be(0);
 
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        debouncer.Debounce(1, () => { completion.TrySetResult(); });
+        await completion.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+        Volatile.Read(ref count).Should().Be(0);
     }
 
 

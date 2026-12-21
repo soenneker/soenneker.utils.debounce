@@ -10,14 +10,15 @@ namespace Soenneker.Utils.Debounce;
 /// <inheritdoc cref="IDebouncer"/>
 public sealed class Debouncer : IDebouncer
 {
+    // The private timer is never replaced or exposed, so it also guards scheduling state.
     private readonly Timer _timer;
-    private readonly object _sync = new();
 
     private Delegate? _pendingAction;
     private CancellationToken _pendingToken;
     private int _runningCount;
     private TaskCompletionSource? _idleCompletion;
     private bool _disposed;
+    private bool _lastScheduleWasFinite;
 
     private static readonly TimerCallback _tickCb = static s => _ = ((Debouncer) s!).Tick().Preserve();
 
@@ -44,14 +45,19 @@ public sealed class Debouncer : IDebouncer
 
         bool runNow;
 
-        lock (_sync)
+        lock (_timer)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
 
             bool hadPending = _pendingAction is not null;
             _pendingAction = action;
             _pendingToken = cancellationToken;
-            _timer.Change(delayMs, Timeout.Infinite);
+            // A finite delay must always restart the countdown, even for the same duration.
+            if (delayMs != Timeout.Infinite || _lastScheduleWasFinite)
+            {
+                _timer.Change(delayMs, Timeout.Infinite);
+                _lastScheduleWasFinite = delayMs != Timeout.Infinite;
+            }
 
             runNow = !hadPending && runLeading && _runningCount == 0;
             if (runNow)
@@ -62,13 +68,13 @@ public sealed class Debouncer : IDebouncer
             _ = Execute(action, cancellationToken).Preserve();
     }
 
-    private async ValueTask Tick()
+    private ValueTask Tick()
     {
         Delegate? action;
         CancellationToken token;
         bool run;
 
-        lock (_sync)
+        lock (_timer)
         {
             action = _pendingAction;
             token = _pendingToken;
@@ -80,8 +86,7 @@ public sealed class Debouncer : IDebouncer
                 ReserveExecution();
         }
 
-        if (run)
-            await Execute(action!, token).NoSync();
+        return run ? Execute(action!, token) : ValueTask.CompletedTask;
     }
 
     private async ValueTask Execute(Delegate action, CancellationToken outerCt)
@@ -115,7 +120,7 @@ public sealed class Debouncer : IDebouncer
     {
         TaskCompletionSource? completion = null;
 
-        lock (_sync)
+        lock (_timer)
         {
             if (--_runningCount == 0)
             {
@@ -129,7 +134,7 @@ public sealed class Debouncer : IDebouncer
 
     private Task? MarkDisposedAndGetRunningTask()
     {
-        lock (_sync)
+        lock (_timer)
         {
             _disposed = true;
             _pendingAction = null;
