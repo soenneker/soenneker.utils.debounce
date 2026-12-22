@@ -34,7 +34,7 @@ public sealed class DebouncerTests : HostedUnitTest
     }
 
 
-    // Small jitter cushion so that CI boxes don�t fail on tight timing assertions
+    // Small jitter cushion so that CI boxes don't fail on tight timing assertions
     private static Task Pause(int ms, CancellationToken cancellationToken = default) => Task.Delay(ms + 25, cancellationToken: cancellationToken);
 
     /* --------- TASK overload --------- */
@@ -59,7 +59,7 @@ public sealed class DebouncerTests : HostedUnitTest
         sw.Stop();
 
         sw.ElapsedMilliseconds
-          .Should().BeInRange(90, 250);        // ~100 ms � jitter
+          .Should().BeInRange(90, 250);        // ~100 ms ± jitter
     }
 
     [Test]
